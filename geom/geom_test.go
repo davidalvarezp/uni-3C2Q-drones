@@ -49,6 +49,7 @@ func TestSegmentCrossesPolygon(t *testing.T) {
 		want bool
 	}{
 		{p(-1, 1), p(3, 1), true},  // atraviesa por el medio
+		{p(-1, -1), p(3, 3), true}, // entra y sale justo por dos vértices (diagonal)
 		{p(-1, 0), p(3, 0), false}, // va pegado al borde de abajo
 		{p(-1, 3), p(3, 3), false}, // pasa por encima
 		{p(-1, -1), p(1, 1), true}, // termina dentro

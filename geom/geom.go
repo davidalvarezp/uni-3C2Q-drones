@@ -126,16 +126,59 @@ func PointInPolygon(p Point, poly []Point) bool {
 	return inside
 }
 
+// segmentParam devuelve el parámetro t (0..1 sobre a-b) donde a-b corta a la
+// recta c-d, o false si son paralelas.
+func segmentParam(a, b, c, d Point) (float64, bool) {
+	r := b.Sub(a)
+	s := d.Sub(c)
+	den := r.X*s.Y - r.Y*s.X
+	if math.Abs(den) < Eps {
+		return 0, false
+	}
+	t := ((c.X-a.X)*s.Y - (c.Y-a.Y)*s.X) / den
+	return t, true
+}
+
 // SegmentCrossesPolygon dice si el segmento a-b pasa por el interior del
 // polígono (zona no-fly). Volar pegado al borde está permitido; entrar no.
-// Entra si algún extremo está dentro o si corta algún lado por el medio.
+//
+// Cómo lo hago: busco todos los puntos donde a-b toca algún lado del polígono,
+// eso parte el segmento en trozos, y miro si el punto medio de algún trozo
+// está dentro. Así cubro también el caso raro de un segmento que entra y sale
+// justo por dos vértices, que el test de intersección propia no detecta.
 func SegmentCrossesPolygon(a, b Point, poly []Point) bool {
 	if PointInPolygon(a, poly) || PointInPolygon(b, poly) {
 		return true
 	}
+	ts := []float64{0, 1}
 	n := len(poly)
 	for i := 0; i < n; i++ {
-		if SegmentsProperlyIntersect(a, b, poly[i], poly[(i+1)%n]) {
+		c, d := poly[i], poly[(i+1)%n]
+		if !SegmentsIntersect(a, b, c, d) {
+			continue
+		}
+		if SegmentsProperlyIntersect(a, b, c, d) {
+			return true // entra seguro: cruza un lado por el medio
+		}
+		// Toque en un vértice o solape: guardo los parámetros para trocear.
+		if t, ok := segmentParam(a, b, c, d); ok {
+			ts = append(ts, t)
+		}
+		for _, v := range []Point{c, d} {
+			if Orientation(a, b, v) == 0 && onSegment(a, v, b) {
+				ab := b.Sub(a)
+				ts = append(ts, v.Sub(a).Dot(ab)/ab.Dot(ab))
+			}
+		}
+	}
+	sort.Float64s(ts)
+	for i := 0; i+1 < len(ts); i++ {
+		t0, t1 := math.Max(0, ts[i]), math.Min(1, ts[i+1])
+		if t1-t0 < Eps {
+			continue
+		}
+		m := a.Add(b.Sub(a).Scale((t0 + t1) / 2))
+		if PointInPolygon(m, poly) {
 			return true
 		}
 	}
