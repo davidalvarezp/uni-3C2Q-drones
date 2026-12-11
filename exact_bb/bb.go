@@ -9,8 +9,8 @@
 // Para no recorrer las N! rutas uso tres podas:
 //
 //  1. Cota inferior: a lo que llevo gastado le sumo lo mínimo que puede costar
-//     lo que falta (a cada pendiente hay que entrar y de cada uno salir una
-//     vez, como poco por su arista más barata). Si alguna
+//     lo que falta (cada destino pendiente y el hub hay que "entrar" a ellos
+//     una vez, como poco por su arista de entrada más barata). Si alguna
 //     solución del archivo ya es igual o mejor que esa cota en los tres
 //     objetivos, ninguna ruta de esa rama puede entrar en la frontera: podo.
 //  2. Dominancia de etiquetas: si ya pasé antes por el mismo nodo con los
@@ -64,7 +64,9 @@ type solver struct {
 	maxLabels int
 	seq       []int // ruta actual (hub, ..., nodo actual)
 	order     []int // destinos en el orden visitado
-	pend      []int // buffer para no reservar memoria en cada cota
+	pend      []int // buffers para no reservar memoria en cada cota
+	mat       [][]float64
+	hung      hungarian
 }
 
 // Solve ejecuta el Branch & Bound.
@@ -159,17 +161,19 @@ func add(c model.Objectives, l model.Leg) model.Objectives {
 	return model.Objectives{c[0] + l.Dist, c[1] + l.Risk, c[2] + float64(l.Recharges)}
 }
 
-// bound calcula una cota inferior de lo que falta, con dos argumentos que se
-// pueden usar a la vez (me quedo con el mayor de los dos en cada objetivo):
-//   - entradas: a cada destino pendiente y al hub (la vuelta) hay que llegar
-//     una vez, desde el nodo actual o desde otro pendiente;
-//   - salidas: del nodo actual y de cada pendiente hay que salir una vez,
-//     hacia otro pendiente o hacia el hub.
+// bound calcula una cota inferior de lo que falta (vector de 3 objetivos).
 //
-// Uso las matrices LB, que ya incluyen los posibles desvíos a recargar.
+// Lo que queda por recorrer es un camino: nodo actual -> todos los pendientes
+// -> hub. En ese camino del nodo actual y de cada pendiente se sale una vez,
+// y a cada pendiente y al hub se entra una vez. Si relajo la condición de que
+// sea un único camino (permito "ciclos sueltos"), lo que queda es un problema
+// de asignación, que se resuelve exacto con el algoritmo húngaro en O(n³).
+// Lo resuelvo una vez por objetivo con las matrices LB (que ya incluyen los
+// posibles desvíos a recargar), así que es una cota válida para los tres.
+//
 // Para las recargas: si la energía mínima que falta supera la batería que
-// tengo, harán falta al menos ceil((energía - batería) / capacidad) recargas.
-// Coste O(N²).
+// tengo, harán falta al menos ceil((energía - batería) / capacidad) recargas,
+// porque cada recarga aporta como mucho una batería completa.
 func (s *solver) bound(cur int, bat float64, mask uint64) model.Objectives {
 	g := s.g
 	pend := s.pend[:0]
@@ -178,50 +182,45 @@ func (s *solver) bound(cur int, bat float64, mask uint64) model.Objectives {
 			pend = append(pend, v)
 		}
 	}
-	mats := [3][][]float64{g.DistLB, g.RiskLB, g.ConsLB}
-	var in, out [3]float64
-	// Entradas.
-	for i := 0; i <= len(pend); i++ {
-		t := 0
-		if i < len(pend) {
-			t = pend[i]
-		}
-		for m := 0; m < 3; m++ {
-			best := math.Inf(1)
-			if t != 0 || len(pend) == 0 {
-				best = mats[m][cur][t]
-			}
-			for _, u := range pend {
-				if u != t && mats[m][u][t] < best {
-					best = mats[m][u][t]
-				}
-			}
-			in[m] += best
-		}
-	}
-	// Salidas.
-	for i := -1; i < len(pend); i++ {
-		u := cur
-		if i >= 0 {
-			u = pend[i]
-		}
-		for m := 0; m < 3; m++ {
-			best := math.Inf(1)
-			if u != cur || len(pend) == 0 {
-				best = mats[m][u][0] // a la vuelta al hub solo se va desde un pendiente
-			}
-			for _, t := range pend {
-				if t != u && mats[m][u][t] < best {
-					best = mats[m][u][t]
-				}
-			}
-			out[m] += best
-		}
-	}
 	s.pend = pend
-	lb := model.Objectives{math.Max(in[0], out[0]), math.Max(in[1], out[1]), 0}
-	cons := math.Max(in[2], out[2])
-	if need := (cons - bat) / g.Inst.Battery; need > 1e-9 {
+	n := len(pend) + 1
+	// filas: 1 = nodo actual, 2.. = pendientes; columnas: 1.. = pendientes, n = hub
+	src := func(i int) int {
+		if i == 1 {
+			return cur
+		}
+		return pend[i-2]
+	}
+	dst := func(j int) int {
+		if j == n {
+			return 0
+		}
+		return pend[j-1]
+	}
+	if len(s.mat) < n+1 {
+		s.mat = make([][]float64, g.N+2)
+		for i := range s.mat {
+			s.mat[i] = make([]float64, g.N+2)
+		}
+	}
+	mats := [3][][]float64{g.DistLB, g.RiskLB, g.ConsLB}
+	var res [3]float64
+	for m := 0; m < 3; m++ {
+		for i := 1; i <= n; i++ {
+			for j := 1; j <= n; j++ {
+				a, b := src(i), dst(j)
+				switch {
+				case a == b, i == 1 && j == n && n > 1: // no vale quedarse ni volver ya al hub
+					s.mat[i][j] = 1e18
+				default:
+					s.mat[i][j] = mats[m][a][b]
+				}
+			}
+		}
+		res[m] = s.hung.solve(s.mat, n)
+	}
+	lb := model.Objectives{res[0], res[1], 0}
+	if need := (res[2] - bat) / g.Inst.Battery; need > 1e-9 {
 		lb[2] = math.Ceil(need - 1e-9)
 	}
 	return lb
