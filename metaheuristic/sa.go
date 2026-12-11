@@ -90,31 +90,36 @@ func Solve(g *model.Graph, start []model.Solution, opt Options) Result {
 			}
 		}
 		order := append([]int(nil), cur.Order...)
+		force := make([]bool, len(order)+1)
+		copy(force, cur.Force)
 		curF := f(cur.Obj)
 		cand := make([]int, len(order))
+		candF := make([]bool, len(force))
 
 		// Temperatura inicial: que un empeoramiento medio se acepte el 50 %
 		// de las veces al principio. Final: mil veces más baja.
-		t0 := initialTemperature(g, order, f, curF, rng)
+		t0 := initialTemperature(g, order, force, f, curF, rng)
 		tEnd := t0 * 1e-3
 		alpha := math.Pow(tEnd/t0, 1/float64(opt.ItersPerWeight))
 		t := t0
 
 		for it := 0; it < opt.ItersPerWeight; it++ {
 			copy(cand, order)
-			randomMove(cand, rng)
+			copy(candF, force)
+			randomMove(cand, candF, rng)
 			res.Evaluations++
-			obj, ok := g.DecodeObj(cand, nil)
+			obj, ok := g.DecodeObj(cand, candF)
 			if ok {
 				// Al archivo solo construyo la ruta completa si de verdad entra.
 				if !arch.DominatedBy(obj) {
-					if s, ok2 := g.Decode(cand, nil); ok2 {
+					if s, ok2 := g.Decode(cand, candF); ok2 {
 						arch.Add(s)
 					}
 				}
 				delta := f(obj) - curF
 				if delta <= 0 || rng.Float64() < math.Exp(-delta/t) {
 					order, cand = cand, order
+					force, candF = candF, force
 					curF += delta
 					res.Accepted++
 				}
@@ -126,13 +131,20 @@ func Solve(g *model.Graph, start []model.Solution, opt Options) Result {
 	return res
 }
 
-// randomMove aplica un movimiento al azar sobre el orden de visita:
-//   - 50 % 2-opt: invierte un trozo (quita cruces, como en el geométrico)
-//   - 30 % reubicar: saca un destino y lo mete en otra posición
+// randomMove aplica un movimiento al azar a la solución (orden + marcas de
+// recarga voluntaria):
+//   - 15 % poner/quitar una recarga voluntaria antes de un tramo
+//   - 40 % 2-opt: invierte un trozo (quita cruces, como en el geométrico)
+//   - 25 % reubicar: saca un destino y lo mete en otra posición
 //   - 20 % intercambio de dos destinos
-func randomMove(a []int, rng *rand.Rand) {
+func randomMove(a []int, force []bool, rng *rand.Rand) {
 	n := len(a)
 	if n < 2 {
+		return
+	}
+	if rng.Float64() < 0.15 {
+		k := rng.Intn(len(force))
+		force[k] = !force[k]
 		return
 	}
 	i, j := rng.Intn(n), rng.Intn(n)
@@ -143,11 +155,11 @@ func randomMove(a []int, rng *rand.Rand) {
 		i, j = j, i
 	}
 	switch r := rng.Float64(); {
-	case r < 0.5:
+	case r < 0.47:
 		for ; i < j; i, j = i+1, j-1 {
 			a[i], a[j] = a[j], a[i]
 		}
-	case r < 0.8:
+	case r < 0.76:
 		if rng.Intn(2) == 0 { // mover a[i] a la posición j
 			x := a[i]
 			copy(a[i:j], a[i+1:j+1])
@@ -162,13 +174,15 @@ func randomMove(a []int, rng *rand.Rand) {
 	}
 }
 
-func initialTemperature(g *model.Graph, order []int, f func(model.Objectives) float64, curF float64, rng *rand.Rand) float64 {
+func initialTemperature(g *model.Graph, order []int, force []bool, f func(model.Objectives) float64, curF float64, rng *rand.Rand) float64 {
 	cand := make([]int, len(order))
+	candF := make([]bool, len(force))
 	sum, cnt := 0.0, 0
 	for k := 0; k < 100; k++ {
 		copy(cand, order)
-		randomMove(cand, rng)
-		if obj, ok := g.DecodeObj(cand, nil); ok {
+		copy(candF, force)
+		randomMove(cand, candF, rng)
+		if obj, ok := g.DecodeObj(cand, candF); ok {
 			if d := f(obj) - curF; d > 0 {
 				sum += d
 				cnt++
