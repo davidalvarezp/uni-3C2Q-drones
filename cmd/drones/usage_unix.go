@@ -3,7 +3,11 @@
 package main
 
 import (
+	"bufio"
+	"os"
 	"runtime"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -25,4 +29,28 @@ func rssKB(v int64) int64 {
 		return v / 1024
 	}
 	return v
+}
+
+// peakRSS devuelve la memoria residente pico (KB) del proceso.
+//
+// En Linux leo VmHWM de /proc/self/status. No uso el maxrss de getrusage
+// porque lo descubrí midiendo: al lanzar el hijo, Linux le arrastra el pico
+// del proceso padre (el que hace el fork), y las ejecuciones pequeñas salían
+// con la memoria del programa de medición. VmHWM solo cuenta la memoria del
+// programa ya cargado. En otros sistemas uso getrusage como aproximación.
+func peakRSS() int64 {
+	if f, err := os.Open("/proc/self/status"); err == nil {
+		defer f.Close()
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			if line := sc.Text(); strings.HasPrefix(line, "VmHWM:") {
+				fields := strings.Fields(line)
+				if v, err := strconv.ParseInt(fields[1], 10, 64); err == nil {
+					return v
+				}
+			}
+		}
+	}
+	_, kb := cpuAndRSS()
+	return kb
 }

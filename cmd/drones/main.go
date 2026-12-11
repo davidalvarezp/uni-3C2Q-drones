@@ -125,7 +125,7 @@ func cmdSolve(args []string) error {
 // JSON ni el grafo de visibilidad, que es común a los tres).
 func solve(g *model.Graph, algo string, seed int64, limit time.Duration) (*RunOutput, error) {
 	out := &RunOutput{Algo: algo, N: g.N, Seed: seed}
-	_, out.RSSBeforeKB = cpuAndRSS()
+	out.RSSBeforeKB = peakRSS()
 	cpu0, _ := cpuAndRSS()
 	t0 := time.Now()
 	switch algo {
@@ -146,6 +146,6 @@ func solve(g *model.Graph, algo string, seed int64, limit time.Duration) (*RunOu
 	out.WallMs = float64(time.Since(t0).Microseconds()) / 1000
 	cpu1, _ := cpuAndRSS()
 	out.CPUms = cpu1 - cpu0
-	_, out.PeakKB = cpuAndRSS()
+	out.PeakKB = peakRSS()
 	return out, nil
 }
