@@ -67,8 +67,8 @@ func (in *Instance) Validate() error {
 	if len(in.Destinations) == 0 {
 		return fmt.Errorf("la instancia no tiene destinos")
 	}
-	if len(in.Destinations) > 60 {
-		return fmt.Errorf("demasiados destinos (máx. 60 por la máscara de bits)")
+	if len(in.Destinations) > 50 {
+		return fmt.Errorf("demasiados destinos (máx. 50 por la máscara de bits del B&B)")
 	}
 	if in.Battery <= 0 || in.ConsPerKm <= 0 {
 		return fmt.Errorf("batería y consumo deben ser positivos")
