@@ -119,9 +119,10 @@ for ax, field, title in [(axes[0], "hv", "Hipervolumen (más es mejor)"),
     ax.grid(axis="x", visible=False)
 axes[0].set_ylim(0, 1.40)
 axes[0].axhline(1.331, color=GRIS, lw=1, ls="--")
-axes[0].legend(loc="upper center", ncol=3, fontsize=7.5, bbox_to_anchor=(1.1, -0.13))
-fig.tight_layout()
-fig.savefig(os.path.join(OUT, "fig2_calidad.png"), dpi=200, bbox_inches="tight")
+h, l = axes[0].get_legend_handles_labels()
+fig.legend(h, l, loc="lower center", ncol=3, fontsize=8.5)
+fig.tight_layout(rect=(0, 0.08, 1, 1))
+fig.savefig(os.path.join(OUT, "fig2_calidad.png"), dpi=200)
 plt.close(fig)
 
 # ---------- figura 3: mapa + frontera de una instancia ----------
@@ -153,7 +154,7 @@ axm.set_ylim(0, inst["height"])
 axm.set_aspect("equal")
 axm.grid(False)
 axm.set_xlabel("km")
-axm.legend(loc="upper center", bbox_to_anchor=(0.5, -0.14), fontsize=7, ncol=2)
+axm.legend(loc="upper center", bbox_to_anchor=(0.5, -0.2), fontsize=7, ncol=2)
 
 # Frontera: color = algoritmo, forma = número de recargas.
 rec_mark = {2: "o", 3: "s", 4: "D", 5: "v", 1: "^", 0: "*"}
